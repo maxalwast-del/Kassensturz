@@ -5,7 +5,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = C.eur, eur0 = C.eur0, dmy = C.dmy;
 const VIEWS = ['uebersicht', 'umsaetze', 'budgets', 'vertraege', 'tipps', 'einstellungen'];
-const blank = () => ({ v: 1, accounts: {}, tx: {}, budgets: {}, rules: [], customCats: [], holders: [], ignoredRec: [], demo: false, enc: false });
+const blank = () => ({ v: 1, monthStart: 26, accounts: {}, tx: {}, budgets: {}, rules: [], customCats: [], holders: [], ignoredRec: [], demo: false, enc: false });
 
 const S = { data: blank(), key: null, salt: null, view: 'uebersicht', month: null, f: { q: '', acc: '', cat: '', month: '' }, limit: 150, list: [], rec: [], tips: [] };
 
@@ -71,15 +71,17 @@ function recompute() {
   const ctx = { ownIbans: new Set(Object.values(d.accounts).map(a => a.iban).filter(Boolean)), rules: d.rules, holders: d.holders };
   S.list = Object.values(d.tx);
   for (const t of S.list) t.cat = t.manualCat || C.autoCategory(t, ctx);
+  C.setMonthStart(d.monthStart || 1);
   S.list.sort((a, b) => b.date.localeCompare(a.date) || a.amount - b.amount);
   const ign = new Set(d.ignoredRec);
   S.rec = C.detectRecurring(S.list, cats()).filter(r => !ign.has(r.key));
   S.tips = C.buildTips({ txs: S.list, cats: cats(), budgets: d.budgets, recurring: S.rec, today: todayIso() });
   const months = C.monthsRange(S.list);
   if (!S.month || !months.includes(S.month)) {
-    // Standard: letzter vollständiger Monat, damit kein halber Monat (ohne Gehalt) als Minus erscheint
+    // Standard: laufender Budgetmonat, sobald das Gehalt dafür da ist – sonst letzter vollständiger Monat
+    const last = C.latestDate(S.list), cur = last ? C.budgetMonth(last, false) : null;
     const full = C.completeMonths(S.list);
-    S.month = full[full.length - 1] || months[months.length - 1] || null;
+    S.month = cur && months.includes(cur) && C.monthStats(S.list, cur, cats()).income > 0 ? cur : (full[full.length - 1] || months[months.length - 1] || null);
   }
   $('#demoBadge').classList.toggle('hidden', !d.demo);
 }
@@ -122,7 +124,8 @@ function vOverview() {
   if (!S.list.length) return vEmpty();
   const months = C.monthsRange(S.list), m = S.month, i = months.indexOf(m);
   const st = C.monthStats(S.list, m, cats());
-  const last = C.latestDate(S.list), partial = last.startsWith(m) && +last.slice(8, 10) < C.daysInMonth(m) - 2;
+  const last = C.latestDate(S.list), per = C.period(m), partial = last >= per.start && C.toDay(last) < C.toDay(per.end) - 2;
+  const dm = iso => iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.';
   const rate = st.income > 0 ? Math.round(((st.income - st.expense + (st.byCat.sparen || 0)) / st.income) * 100) : null;
   const byCat = Object.entries(st.byCat).filter(([, v]) => v > 0.005).sort((a, b) => b[1] - a[1]);
   const max = Math.max(...byCat.map(x => Math.max(x[1], S.data.budgets[x[0]] || 0)), 1);
@@ -131,7 +134,7 @@ function vOverview() {
   const accs = Object.values(S.data.accounts), total = accs.reduce((a, x) => a + (x.balance || 0), 0);
   const flow = st.income + st.expense || 1;
   return `<h1>Übersicht</h1>
-  <div class="msel"><button class="iconbtn" data-act="month" data-d="-1" ${i <= 0 ? 'disabled' : ''} aria-label="Vormonat">${chev(-1)}</button><span class="mname">${esc(C.monthName(m))}</span><button class="iconbtn" data-act="month" data-d="1" ${i >= months.length - 1 ? 'disabled' : ''} aria-label="Nächster Monat">${chev(1)}</button></div>
+  <div class="msel"><button class="iconbtn" data-act="month" data-d="-1" ${i <= 0 ? 'disabled' : ''} aria-label="Vormonat">${chev(-1)}</button><span class="mname">${esc(C.monthName(m))}${(S.data.monthStart || 1) > 1 ? `<span class="foot" style="display:block;font-weight:400">${dm(per.start)} – ${dm(per.end)}</span>` : ''}</span><button class="iconbtn" data-act="month" data-d="1" ${i >= months.length - 1 ? 'disabled' : ''} aria-label="Nächster Monat">${chev(1)}</button></div>
   <section class="hero" data-swipe aria-roledescription="Monatskarte, zum Wechseln wischen">
    <div class="lbl">${st.net >= 0 ? 'Überschuss' : 'Minus'}${partial ? ` bis ${dmy(last)}` : ''}</div>
    <div class="big num">${st.net >= 0 ? '+' : '−'}${eur0(Math.abs(st.net))}</div>
@@ -158,7 +161,7 @@ function vOverview() {
 
 function filtered() {
   const f = S.f, q = C.norm(f.q);
-  return S.list.filter(t => (!f.acc || t.accountId === f.acc) && (!f.cat || t.cat === f.cat) && (!f.month || t.date.startsWith(f.month)) &&
+  return S.list.filter(t => (!f.acc || t.accountId === f.acc) && (!f.cat || t.cat === f.cat) && (!f.month || C.bmOf(t) === f.month) &&
     (!q || C.norm(t.counterparty + ' ' + t.purpose + ' ' + (t.note || '') + ' ' + cat(t.cat).name).includes(q) || String(Math.abs(t.amount)).includes(f.q.replace(',', '.'))));
 }
 function vTx() {
@@ -188,14 +191,14 @@ function vTx() {
 
 function vBudgets() {
   if (!S.list.length) return vEmpty();
-  const last = C.latestDate(S.list), ym = last.slice(0, 7);
+  const last = C.latestDate(S.list), ym = C.budgetMonth(last, false);
   const cur = C.monthStats(S.list, ym, cats());
   const full = C.completeMonths(S.list).slice(-3);
   const avg = {}; full.forEach(m => { for (const [c, v] of Object.entries(C.monthStats(S.list, m, cats()).byCat)) avg[c] = (avg[c] || 0) + v / full.length; });
   const avgInc = full.length ? full.reduce((a, m) => a + C.monthStats(S.list, m, cats()).income, 0) / full.length : 0;
   const outCats = cats().filter(c => c.kind === 'out').sort((a, b) => (avg[b.id] || 0) - (avg[a.id] || 0));
   const totalB = Object.values(S.data.budgets).reduce((a, b) => a + (+b || 0), 0);
-  const day = +last.slice(8, 10), dim = C.daysInMonth(ym);
+  const pp = C.period(ym), day = C.toDay(last) - C.toDay(pp.start) + 1, dim = C.toDay(pp.end) - C.toDay(pp.start) + 1;
   const rows = outCats.map(c => { const b = +S.data.budgets[c.id] || 0, s = cur.byCat[c.id] || 0, a = avg[c.id] || 0; if (!b && !a && !s) return ''; const proj = s / Math.max(day, 1) * dim; return `
    <div class="bud"><div><div style="font-weight:600"><span class="dot" style="background:${c.color}"></span>${esc(c.name)}</div><div class="foot">${eur(s)} bisher · Ø ${eur0(a)}${b && day < dim - 2 && proj > b ? ` · <span style="color:var(--red)">Prognose ${eur0(proj)}</span>` : ''}</div></div>
    <input inputmode="decimal" data-bud="${esc(c.id)}" value="${b ? String(b).replace('.', ',') : ''}" placeholder="–" aria-label="Budget ${esc(c.name)} in Euro">
@@ -240,6 +243,9 @@ function vSettings() {
   return `<h1>Einstellungen</h1>
   ${framed ? `<div class="tip warn"><span class="ti" aria-hidden="true">!</span><div><h3>Vorschau-Modus</h3><p>Die App läuft gerade eingebettet. Hier kann der Browser gespeicherte Daten verwerfen. Für den Alltag die App selbst hosten und zum Home-Bildschirm hinzufügen (Anleitung unten), und regelmäßig ein Backup machen.</p></div></div>` : ''}
   <div class="set"><h3>Import</h3><p class="small mute">CSV-Exporte von ING und DKB (neues und altes Format) werden automatisch erkannt. Andere Banken gehen per Spaltenzuordnung.</p><div class="row" style="flex-wrap:wrap"><button class="btn" data-act="import">CSV importieren</button>${uncatGroups().length ? '<button class="btn ghost" data-act="sort">Händler einordnen</button>' : ''}${d.demo ? '<button class="btn ghost" data-act="cleardemo">Demo-Daten entfernen</button>' : (accs.length ? '' : '<button class="btn ghost" data-act="demo">Demo-Daten laden</button>')}</div></div>
+  <div class="set"><h3>Budgetmonat</h3><p class="small mute">Ab welchem Tag zählt alles zum nächsten Monat? Stell es auf deinen Gehaltstag, dann ist das Gehalt das Budget des Monats, den es bezahlt.</p>
+   <select id="monthStart" aria-label="Budgetmonat beginnt am">${[1, ...Array.from({ length: 14 }, (_, i) => i + 15)].map(n => `<option value="${n}" ${(d.monthStart || 1) === n ? 'selected' : ''}>${n === 1 ? 'Kalendermonat (1. bis Monatsende)' : `ab dem ${n}. (zählt zum Folgemonat)`}</option>`).join('')}</select>
+   <p class="foot" style="margin-top:8px">Gehalt zählt sogar bis zu 7 Tage früher zum Folgemonat, falls es wegen Wochenende, Feiertag oder Weihnachten vorgezogen wird.</p></div>
   <div class="set"><h3>Konten</h3>${accs.map(a => `<div class="row" style="margin:10px 0"><div class="grow"><input data-accname="${esc(a.id)}" value="${esc(a.label || ((a.bank || '') + ' ' + (a.accountName || '')).trim())}" aria-label="Kontoname"><div class="small mute">${esc(a.bank || '')} ${a.iban ? '· ' + esc(a.iban.slice(0, 4) + ' … ' + a.iban.slice(-4)) : ''} · ${S.list.filter(t => t.accountId === a.id).length} Umsätze</div></div><button class="btn danger sm" data-act="delacc" data-id="${esc(a.id)}">Löschen</button></div>`).join('') || '<p class="mute small">Noch keine Konten.</p>'}</div>
   <div class="set"><h3>Eigene Kategorie-Regeln</h3><p class="small mute">Entstehen, wenn du bei einem Umsatz „Immer so einordnen“ wählst. Sie gehen vor die eingebauten Regeln.</p>${d.rules.map((r, i) => `<div class="row" style="padding:6px 0"><span class="grow"><b>${esc(r.match)}</b> → ${esc(cat(r.cat).name)}</span><button class="link small" data-act="delrule" data-i="${i}">Entfernen</button></div>`).join('') || '<p class="small mute">Noch keine.</p>'}</div>
   <div class="set"><h3>Eigene Kategorie anlegen</h3><div class="row"><input id="newcat" placeholder="z. B. Haustier" aria-label="Name der neuen Kategorie"><select id="newcatkind" style="width:auto" aria-label="Art"><option value="out">Ausgabe</option><option value="in">Einnahme</option></select><button class="btn sm" data-act="addcat">Anlegen</button></div>${(d.customCats || []).map(c => `<div class="row small" style="padding:6px 0"><span class="grow">${esc(c.name)}</span><button class="link small" data-act="delcat" data-id="${esc(c.id)}">Entfernen</button></div>`).join('')}</div>
@@ -583,6 +589,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'facc' || t.id === 'fcat' || t.id === 'fmonth') { S.f[t.id.slice(1)] = t.value; S.limit = 150; render(); }
+  else if (t.id === 'monthStart') { S.data.monthStart = +t.value; S.month = null; recompute(); save(); render(true); toast(+t.value > 1 ? `Monat beginnt jetzt am ${t.value}.` : 'Kalendermonat aktiv.'); }
   else if (t.dataset.sortmk && t.value) {
     const mk = t.dataset.sortmk, c = t.value;
     S.data.rules = S.data.rules.filter(r => r.match !== mk); S.data.rules.unshift({ match: mk, cat: c });

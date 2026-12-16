@@ -299,10 +299,27 @@ const Core = (() => {
   // ---------- Auswertungen ----------
   function kindOf(catId, cats) { const c = cats.find(x => x.id === catId); return c ? c.kind : 'out'; }
 
+  // ---------- Budgetmonat (Gehaltszyklus) ----------
+  // START = 1: Kalendermonat. START = 26: Umsätze ab dem 26. zählen zum Folgemonat.
+  // Gehalt zählt schon bis zu 7 Tage vor dem Stichtag zum Folgemonat (Wochenende/Feiertage, Dezember).
+  let START = 1;
+  const pad2 = n => String(n).padStart(2, '0');
+  const setMonthStart = n => { START = Math.min(28, Math.max(1, (n | 0) || 1)); };
+  function budgetMonth(iso, isSalary) {
+    const ym = iso.slice(0, 7); if (START <= 1) return ym;
+    const thr = isSalary ? Math.max(2, START - 7) : START;
+    return +iso.slice(8, 10) >= thr ? monthAdd(ym, 1) : ym;
+  }
+  const bmOf = t => budgetMonth(t.date, t.cat === 'gehalt' && t.amount > 0);
+  function period(ym) {
+    if (START <= 1) return { start: ym + '-01', end: ym + '-' + pad2(daysInMonth(ym)) };
+    return { start: `${monthAdd(ym, -1)}-${pad2(START)}`, end: `${ym}-${pad2(START - 1)}` };
+  }
+
   function monthStats(txs, ym, cats) {
     let income = 0, expense = 0; const byCat = {};
     for (const t of txs) {
-      if (t.ignored || !t.date.startsWith(ym)) continue;
+      if (t.ignored || bmOf(t) !== ym) continue;
       const k = kindOf(t.cat, cats);
       if (k === 'transfer') continue;
       if (t.amount > 0) income += t.amount; else expense -= t.amount;
@@ -314,10 +331,10 @@ const Core = (() => {
 
   function monthsRange(txs) {
     if (!txs.length) return [];
-    let min = txs[0].date, max = txs[0].date;
-    for (const t of txs) { if (t.date < min) min = t.date; if (t.date > max) max = t.date; }
-    const out = []; let m = min.slice(0, 7);
-    while (m <= max.slice(0, 7)) { out.push(m); m = monthAdd(m, 1); }
+    let min = bmOf(txs[0]), max = min;
+    for (const t of txs) { const b = bmOf(t); if (b < min) min = b; if (b > max) max = b; }
+    const out = []; let m = min;
+    while (m <= max) { out.push(m); m = monthAdd(m, 1); }
     return out;
   }
 
@@ -326,8 +343,7 @@ const Core = (() => {
   // Monat gilt als vollständig, wenn die Daten bis mind. Tag 25 bzw. über das Monatsende reichen
   function completeMonths(txs) {
     const last = latestDate(txs); if (!last) return [];
-    const lastYm = last.slice(0, 7), done = +last.slice(8, 10) >= daysInMonth(lastYm) - 2;
-    return monthsRange(txs).filter(m => m < lastYm || (m === lastYm && done));
+    return monthsRange(txs).filter(m => toDay(last) >= toDay(period(m).end) - 2);
   }
 
   // ---------- Wiederkehrende Zahlungen ----------
@@ -421,7 +437,7 @@ const Core = (() => {
     const catName = id => (cats.find(c => c.id === id) || { name: id }).name;
     const full = completeMonths(txs);
     const last3 = full.slice(-3);
-    const curYm = last.slice(0, 7);
+    const curYm = budgetMonth(last, false), curP = period(curYm);
 
     // 1. Fixkosten & Abos
     const activeOut = recurring.filter(r => r.active && !r.income);
@@ -460,7 +476,7 @@ const Core = (() => {
     }
     // 4. Budgets (aktueller Monat)
     const cur = monthStats(txs, curYm, cats);
-    const dayRef = +last.slice(8, 10), dim = daysInMonth(curYm);
+    const dayRef = toDay(last) - toDay(curP.start) + 1, dim = toDay(curP.end) - toDay(curP.start) + 1;
     for (const [cid, b] of Object.entries(budgets || {})) {
       if (!b) continue;
       const spent = cur.byCat[cid] || 0, proj = spent / Math.max(dayRef, 1) * dim;
@@ -586,7 +602,7 @@ const Core = (() => {
   return {
     norm, hash, decodeBytes, detectDelimiter, parseCSV, parseAmount, parseDate, mapColumns, parseBankCSV, assignIds,
     CATEGORIES, RULES, merchantKey, autoCategory, monthStats, monthsRange, latestDate, completeMonths,
-    detectRecurring, buildTips, monthName, monthAdd, daysInMonth, addDays, toDay, eur, eur0, dmy, demoData, round2, FIELDS,
+    detectRecurring, buildTips, setMonthStart, budgetMonth, bmOf, period, monthName, monthAdd, daysInMonth, addDays, toDay, eur, eur0, dmy, demoData, round2, FIELDS,
   };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

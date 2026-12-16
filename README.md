@@ -2,7 +2,7 @@
 
 Lokale Finanz-App im Stil von Finanzguru – als Web-App fürs iPhone. Umsätze von ING und DKB kommen per CSV-Export rein und werden ausschließlich im Browser-Speicher des Geräts verarbeitet (IndexedDB, optional AES-256-verschlüsselt). Kein Server, kein Tracking, keine Bank-Zugangsdaten.
 
-**Funktionen:** automatische Kategorien, eigene Regeln, Erkennung von Abos und Verträgen inkl. Preiserhöhungen, Budgets mit Monatsprognose, regelbasierte Spartipps, Backup als JSON.
+**Funktionen:** Budgetmonat ab Gehaltstag (Standard: ab dem 26. zählt alles zum Folgemonat, einstellbar), automatische Kategorien, eigene Regeln, Erkennung von Abos und Verträgen inkl. Preiserhöhungen, Budgets mit Monatsprognose, regelbasierte Spartipps, Backup als JSON.
 
 ## Auf dem iPhone nutzen
 
@@ -28,6 +28,6 @@ Die Dateien liegen danach in der Dateien-App unter Downloads und lassen sich in 
 | `src/core.js` | CSV-Parser, Kategorisierung, Abo-Erkennung, Tipps (ohne DOM, in Node testbar) |
 | `src/app.js`, `src/shell.html` | Oberfläche |
 | `build.py` | Baut `index.html` aus `src/` (`python3 build.py`, braucht Pillow für die Icons) |
-| `test/` | Beispiel-CSVs mit erfundenen Daten + `node test/t.js`, `node test/t2.js` |
+| `test/` | Beispiel-CSVs mit erfundenen Daten + `node test/t.js`, `t2.js`, `t3.js` (Händlerregeln), `t4.js` (Budgetmonat) |
 
 Nach Änderungen in `src/`: `python3 build.py`, dann committen. Bei Änderungen an der App die Cache-Version in `build.py` (`kassensturz-vN`) hochzählen, damit installierte Apps das Update laden.
