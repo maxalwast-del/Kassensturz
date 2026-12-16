@@ -1,0 +1,5 @@
+# Niemals echte Finanzdaten committen – das Repo ist öffentlich
+*.csv
+!test/*.csv
+*backup*.json
+Umsatz*
