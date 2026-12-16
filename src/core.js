@@ -235,7 +235,7 @@ const Core = (() => {
   const RULES = [
     R('umbuchung', /UMBUCHUNG|UEBERTRAG AUF|EIGENE KONTEN|EXTRA-KONTO|EXTRAKONTO|TAGESGELDKONTO/),
     R('gehalt', /GEHALT|\bLOHN\b|BEZUEGE|ENTGELTABRECHNUNG|VERGUETUNG|AUSBILDUNGSVERGUETUNG|STUDIENVERGUETUNG/, 1),
-    R('erstattung', /ERSTATTUNG|RUECKZAHLUNG|GUTSCHRIFT|REFUND|STORNO|RUECKBUCHUNG/, 1),
+    R('erstattung', /ERSTATTUNG|RUECKZAHLUNG|RUECKUEBERWEISUNG|REFUND|STORNO|RUECKBUCHUNG|RETOURE/, 1),
     R('gebuehren', /KONTOFUEHRUNG|ENTGELT|GEBUEHR|AUSLANDSEINSATZ|SOLLZINS|UEBERZIEHUNG|DISPOZINS|KARTENPREIS|JAHRESPREIS/, -1),
     R('telekom', /TELEKOM|VODAFONE|\bO2\b|TELEFONICA|1&1|1UND1|CONGSTAR|FREENET|DRILLISCH|ALDI ?TALK|FRAENK|NETCOLOGNE|PYUR|GLASFASER|BLAU\.DE|WINSIM|SIMYO|KLARMOBIL/),
     R('mobilitaet', /ENBW MOBILITY|IONITY|SUPERCHARGER|\bSHELL\b|\bARAL\b|\bESSO\b|\bJET\b|TOTALENERGIES|\bAVIA\b|\bAGIP\b|TANKSTELLE|DB VERTRIEB|DEUTSCHE BAHN|DB FERNVERKEHR|BAHN\.DE|\bRNV\b|\bVRN\b|DEUTSCHLANDTICKET|D-TICKET|FLIXBUS|FLIXTRAIN|\bUBER\b(?! ?\*?EATS)|\bBOLT\b|FREENOW|FREE NOW|SHARE NOW|\bMILES\b|\bTIER\b|\bLIME\b|\bVOI\b|EASYPARK|PAYBYPHONE|PARKHAUS|PARKEN|APCOA|CONTIPARK|\bADAC\b|A\.T\.U|WERKSTATT|KFZ-WERK|AUTOHAUS/),
@@ -277,7 +277,7 @@ const Core = (() => {
   function autoCategory(t, ctx = {}) {
     if (t.iban && ctx.ownIbans && ctx.ownIbans.has(t.iban)) return 'umbuchung';
     const mk = merchantKey(t);
-    if (ctx.rules) for (const r of ctx.rules) if (r.match && mk.includes(r.match)) return r.cat;
+    if (ctx.rules) for (const r of ctx.rules) if (r.match && mk.includes(r.match) && (!r.sign || r.sign === Math.sign(t.amount))) return r.cat;
     if (ctx.holders && ctx.holders.length) {
       const cp = norm(t.counterparty);
       if (ctx.holders.some(h => h && cp === h)) return 'umbuchung';
@@ -288,8 +288,8 @@ const Core = (() => {
       if (r.sign === -1 && t.amount >= 0) continue;
       if (r.re.test(text)) {
         const cat = CATEGORIES.find(c => c.id === r.c);
-        // Eingang in Ausgabenkategorie (z. B. Rückzahlung Amazon) -> Erstattung
-        if (t.amount > 0 && cat && cat.kind === 'out') return 'erstattung';
+        // Eingang, der zu einer Ausgaben-Kategorie passt (Rückzahlung, Anteil an Miete, Retoure):
+        // wird mit dieser Ausgabe verrechnet statt als Einnahme gezählt.
         return r.c;
       }
     }
@@ -316,17 +316,19 @@ const Core = (() => {
     return { start: `${monthAdd(ym, -1)}-${pad2(START)}`, end: `${ym}-${pad2(START - 1)}` };
   }
 
+  // Ausgaben-Kategorie: Abgang erhöht, Eingang verringert die Ausgabe (Verrechnung, z. B. Anteil an Miete).
+  // Einnahmen-Kategorie: zählt nur, wenn counts !== false; offset = wird von den Ausgaben abgezogen.
   function monthStats(txs, ym, cats) {
-    let income = 0, expense = 0; const byCat = {};
+    let income = 0, expense = 0; const byCat = {}, byIn = {}, cm = {};
+    for (const c of cats) cm[c.id] = c;
     for (const t of txs) {
       if (t.ignored || bmOf(t) !== ym) continue;
-      const k = kindOf(t.cat, cats);
-      if (k === 'transfer') continue;
-      if (t.amount > 0) income += t.amount; else expense -= t.amount;
-      if (k === 'out') byCat[t.cat] = (byCat[t.cat] || 0) - t.amount;
+      const c = cm[t.cat] || { kind: 'out' };
+      if (c.kind === 'transfer' || c.counts === false) continue;
+      if (c.kind === 'out' || c.offset) { expense -= t.amount; if (c.kind === 'out') byCat[t.cat] = (byCat[t.cat] || 0) - t.amount; continue; }
+      income += t.amount; byIn[t.cat] = (byIn[t.cat] || 0) + t.amount;
     }
-    // Erstattungen in Ausgabenkategorien sind bereits als Einnahme gezählt
-    return { income: round2(income), expense: round2(expense), net: round2(income - expense), byCat };
+    return { income: round2(income), expense: round2(expense), net: round2(income - expense), byCat, byIn };
   }
 
   function monthsRange(txs) {

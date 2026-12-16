@@ -429,7 +429,7 @@ const Core = (() => {
   const RULES = [
     R('umbuchung', /UMBUCHUNG|UEBERTRAG AUF|EIGENE KONTEN|EXTRA-KONTO|EXTRAKONTO|TAGESGELDKONTO/),
     R('gehalt', /GEHALT|\bLOHN\b|BEZUEGE|ENTGELTABRECHNUNG|VERGUETUNG|AUSBILDUNGSVERGUETUNG|STUDIENVERGUETUNG/, 1),
-    R('erstattung', /ERSTATTUNG|RUECKZAHLUNG|GUTSCHRIFT|REFUND|STORNO|RUECKBUCHUNG/, 1),
+    R('erstattung', /ERSTATTUNG|RUECKZAHLUNG|RUECKUEBERWEISUNG|REFUND|STORNO|RUECKBUCHUNG|RETOURE/, 1),
     R('gebuehren', /KONTOFUEHRUNG|ENTGELT|GEBUEHR|AUSLANDSEINSATZ|SOLLZINS|UEBERZIEHUNG|DISPOZINS|KARTENPREIS|JAHRESPREIS/, -1),
     R('telekom', /TELEKOM|VODAFONE|\bO2\b|TELEFONICA|1&1|1UND1|CONGSTAR|FREENET|DRILLISCH|ALDI ?TALK|FRAENK|NETCOLOGNE|PYUR|GLASFASER|BLAU\.DE|WINSIM|SIMYO|KLARMOBIL/),
     R('mobilitaet', /ENBW MOBILITY|IONITY|SUPERCHARGER|\bSHELL\b|\bARAL\b|\bESSO\b|\bJET\b|TOTALENERGIES|\bAVIA\b|\bAGIP\b|TANKSTELLE|DB VERTRIEB|DEUTSCHE BAHN|DB FERNVERKEHR|BAHN\.DE|\bRNV\b|\bVRN\b|DEUTSCHLANDTICKET|D-TICKET|FLIXBUS|FLIXTRAIN|\bUBER\b(?! ?\*?EATS)|\bBOLT\b|FREENOW|FREE NOW|SHARE NOW|\bMILES\b|\bTIER\b|\bLIME\b|\bVOI\b|EASYPARK|PAYBYPHONE|PARKHAUS|PARKEN|APCOA|CONTIPARK|\bADAC\b|A\.T\.U|WERKSTATT|KFZ-WERK|AUTOHAUS/),
@@ -471,7 +471,7 @@ const Core = (() => {
   function autoCategory(t, ctx = {}) {
     if (t.iban && ctx.ownIbans && ctx.ownIbans.has(t.iban)) return 'umbuchung';
     const mk = merchantKey(t);
-    if (ctx.rules) for (const r of ctx.rules) if (r.match && mk.includes(r.match)) return r.cat;
+    if (ctx.rules) for (const r of ctx.rules) if (r.match && mk.includes(r.match) && (!r.sign || r.sign === Math.sign(t.amount))) return r.cat;
     if (ctx.holders && ctx.holders.length) {
       const cp = norm(t.counterparty);
       if (ctx.holders.some(h => h && cp === h)) return 'umbuchung';
@@ -482,8 +482,8 @@ const Core = (() => {
       if (r.sign === -1 && t.amount >= 0) continue;
       if (r.re.test(text)) {
         const cat = CATEGORIES.find(c => c.id === r.c);
-        // Eingang in Ausgabenkategorie (z. B. Rückzahlung Amazon) -> Erstattung
-        if (t.amount > 0 && cat && cat.kind === 'out') return 'erstattung';
+        // Eingang, der zu einer Ausgaben-Kategorie passt (Rückzahlung, Anteil an Miete, Retoure):
+        // wird mit dieser Ausgabe verrechnet statt als Einnahme gezählt.
         return r.c;
       }
     }
@@ -510,17 +510,19 @@ const Core = (() => {
     return { start: `${monthAdd(ym, -1)}-${pad2(START)}`, end: `${ym}-${pad2(START - 1)}` };
   }
 
+  // Ausgaben-Kategorie: Abgang erhöht, Eingang verringert die Ausgabe (Verrechnung, z. B. Anteil an Miete).
+  // Einnahmen-Kategorie: zählt nur, wenn counts !== false; offset = wird von den Ausgaben abgezogen.
   function monthStats(txs, ym, cats) {
-    let income = 0, expense = 0; const byCat = {};
+    let income = 0, expense = 0; const byCat = {}, byIn = {}, cm = {};
+    for (const c of cats) cm[c.id] = c;
     for (const t of txs) {
       if (t.ignored || bmOf(t) !== ym) continue;
-      const k = kindOf(t.cat, cats);
-      if (k === 'transfer') continue;
-      if (t.amount > 0) income += t.amount; else expense -= t.amount;
-      if (k === 'out') byCat[t.cat] = (byCat[t.cat] || 0) - t.amount;
+      const c = cm[t.cat] || { kind: 'out' };
+      if (c.kind === 'transfer' || c.counts === false) continue;
+      if (c.kind === 'out' || c.offset) { expense -= t.amount; if (c.kind === 'out') byCat[t.cat] = (byCat[t.cat] || 0) - t.amount; continue; }
+      income += t.amount; byIn[t.cat] = (byIn[t.cat] || 0) + t.amount;
     }
-    // Erstattungen in Ausgabenkategorien sind bereits als Einnahme gezählt
-    return { income: round2(income), expense: round2(expense), net: round2(income - expense), byCat };
+    return { income: round2(income), expense: round2(expense), net: round2(income - expense), byCat, byIn };
   }
 
   function monthsRange(txs) {
@@ -810,7 +812,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = C.eur, eur0 = C.eur0, dmy = C.dmy;
 const VIEWS = ['uebersicht', 'umsaetze', 'budgets', 'vertraege', 'tipps', 'einstellungen'];
-const blank = () => ({ v: 1, monthStart: 26, accounts: {}, tx: {}, budgets: {}, rules: [], customCats: [], holders: [], ignoredRec: [], demo: false, enc: false });
+const blank = () => ({ v: 1, monthStart: 26, incomeCounts: {}, refundMode: 'income', accounts: {}, tx: {}, budgets: {}, rules: [], customCats: [], holders: [], ignoredRec: [], demo: false, enc: false });
 
 const S = { data: blank(), key: null, salt: null, view: 'uebersicht', month: null, f: { q: '', acc: '', cat: '', month: '' }, limit: 150, list: [], rec: [], tips: [] };
 
@@ -869,9 +871,14 @@ function save() {
 }
 
 // ---------- Ableitungen ----------
-const cats = () => C.CATEGORIES.concat(S.data.customCats || []);
+let CATS = null;
+// Einnahmen-Kategorien tragen die Nutzer-Einstellung: counts = zählt als Einnahme, offset = mindert Ausgaben
+const cats = () => CATS || (CATS = C.CATEGORIES.concat(S.data.customCats || []).map(c => c.kind !== 'in' ? c : { ...c,
+  counts: (S.data.incomeCounts || {})[c.id] !== false && !(c.id === 'erstattung' && S.data.refundMode === 'none'),
+  offset: c.id === 'erstattung' && S.data.refundMode === 'offset' }));
 const cat = id => cats().find(c => c.id === id) || { id, name: id, color: '#999', kind: 'out' };
 function recompute() {
+  CATS = null;
   const d = S.data;
   const ctx = { ownIbans: new Set(Object.values(d.accounts).map(a => a.iban).filter(Boolean)), rules: d.rules, holders: d.holders };
   S.list = Object.values(d.tx);
@@ -934,6 +941,7 @@ function vOverview() {
   const rate = st.income > 0 ? Math.round(((st.income - st.expense + (st.byCat.sparen || 0)) / st.income) * 100) : null;
   const byCat = Object.entries(st.byCat).filter(([, v]) => v > 0.005).sort((a, b) => b[1] - a[1]);
   const max = Math.max(...byCat.map(x => Math.max(x[1], S.data.budgets[x[0]] || 0)), 1);
+  const inc = Object.entries(st.byIn).filter(([, v]) => v > 0.005).sort((a, b) => b[1] - a[1]), imax = Math.max(...inc.map(x => x[1]), 1);
   const tstats = months.slice(-12).map(x => [x, C.monthStats(S.list, x, cats())]);
   const tmax = Math.max(...tstats.map(([, s]) => Math.max(s.income, s.expense)), 1);
   const accs = Object.values(S.data.accounts), total = accs.reduce((a, x) => a + (x.balance || 0), 0);
@@ -951,6 +959,10 @@ function vOverview() {
 
   <h2>Wofür das Geld ging</h2>
   ${byCat.length ? `<div class="group bars">${byCat.map(([c, v]) => { const b = S.data.budgets[c], k = cat(c); return `<button class="bar" data-act="filtercat" data-c="${esc(c)}">${ic(k)}<span>${esc(k.name)}</span><span class="num rnd" style="font-weight:600">${eur(v)}${b ? ` <span class="foot">/ ${eur0(b)}</span>` : ''}</span><span class="track"><span class="fill" style="width:${(v / max * 100).toFixed(1)}%;background:${b && v > b ? 'var(--red)' : k.color}"></span>${b ? `<span class="mark" style="left:${(b / max * 100).toFixed(1)}%"></span>` : ''}</span></button>`; }).join('')}</div>` : '<p class="mute">Keine Ausgaben in diesem Monat.</p>'}
+
+  <h2>Woher das Geld kam</h2>
+  ${inc.length ? `<div class="group bars">${inc.map(([c, v]) => { const k = cat(c); return `<button class="bar" data-act="filtercat" data-c="${esc(c)}">${ic(k)}<span>${esc(k.name)}</span><span class="num rnd pos" style="font-weight:600">+${eur(v)}</span><span class="track"><span class="fill" style="width:${(v / imax * 100).toFixed(1)}%;background:${k.color}"></span></span></button>`; }).join('')}</div>` : '<p class="mute">Keine Einnahmen in diesem Monat.</p>'}
+  <button class="link" data-act="go" data-v="einstellungen">Festlegen, was als Einnahme zählt</button>
 
   <h2>Verlauf</h2>
   <div class="card"><div class="trend">${tstats.map(([x, s]) => `<button class="m" data-act="setmonth" data-m="${x}" ${x === m ? 'aria-current="true"' : ''} aria-label="${esc(C.monthName(x))}: Einnahmen ${eur0(s.income)}, Ausgaben ${eur0(s.expense)}"><span class="cols"><i style="height:${(s.income / tmax * 100).toFixed(1)}%;background:var(--in)"></i><i style="height:${(s.expense / tmax * 100).toFixed(1)}%;background:#c7c7cc"></i></span><span>${C.monthName(x, true)}</span></button>`).join('')}</div>
@@ -1047,7 +1059,12 @@ function vSettings() {
   const framed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
   return `<h1>Einstellungen</h1>
   ${framed ? `<div class="tip warn"><span class="ti" aria-hidden="true">!</span><div><h3>Vorschau-Modus</h3><p>Die App läuft gerade eingebettet. Hier kann der Browser gespeicherte Daten verwerfen. Für den Alltag die App selbst hosten und zum Home-Bildschirm hinzufügen (Anleitung unten), und regelmäßig ein Backup machen.</p></div></div>` : ''}
-  <div class="set"><h3>Import</h3><p class="small mute">CSV-Exporte von ING und DKB (neues und altes Format) werden automatisch erkannt. Andere Banken gehen per Spaltenzuordnung.</p><div class="row" style="flex-wrap:wrap"><button class="btn" data-act="import">CSV importieren</button>${uncatGroups().length ? '<button class="btn ghost" data-act="sort">Händler einordnen</button>' : ''}${d.demo ? '<button class="btn ghost" data-act="cleardemo">Demo-Daten entfernen</button>' : (accs.length ? '' : '<button class="btn ghost" data-act="demo">Demo-Daten laden</button>')}</div></div>
+  <div class="set"><h3>Import</h3><p class="small mute">CSV-Exporte von ING und DKB (neues und altes Format) werden automatisch erkannt. Andere Banken gehen per Spaltenzuordnung.</p><div class="row" style="flex-wrap:wrap"><button class="btn" data-act="import">CSV importieren</button>${uncatGroups().length ? '<button class="btn ghost" data-act="sort">Einordnen</button>' : ''}${d.demo ? '<button class="btn ghost" data-act="cleardemo">Demo-Daten entfernen</button>' : (accs.length ? '' : '<button class="btn ghost" data-act="demo">Demo-Daten laden</button>')}</div></div>
+  <div class="set"><h3>Was zählt als Einnahme</h3><p class="small mute">Nur was hier aktiv ist, zählt bei Einnahmen, Überschuss und Sparquote. Umbuchungen zwischen eigenen Konten zählen nie.</p>
+   <div class="group" style="background:var(--fill);margin:8px 0">${cats().filter(c => c.kind === 'in' && c.id !== 'erstattung').map(c => `<label class="check" style="background:none"><input type="checkbox" data-incount="${esc(c.id)}" ${c.counts !== false ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('')}</div>
+   <div class="field"><label for="refundMode">Erstattungen & Gutschriften</label><select id="refundMode">${[['income', 'als Einnahme zählen'], ['offset', 'von den Ausgaben abziehen'], ['none', 'gar nicht zählen']].map(([v, l]) => `<option value="${v}" ${(d.refundMode || 'income') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+   <p class="foot">Geld von anderen für gemeinsame Kosten: beim Umsatz einer Ausgaben-Kategorie zuordnen (z. B. „Miete & Wohnen“). Dann verringert es diese Ausgabe.</p>
+   ${uncatGroups(1).length ? `<button class="btn ghost sm" data-act="sort" style="margin-top:8px">${uncatGroups(1).length} unbekannte Eingänge prüfen</button>` : ''}</div>
   <div class="set"><h3>Budgetmonat</h3><p class="small mute">Ab welchem Tag zählt alles zum nächsten Monat? Stell es auf deinen Gehaltstag, dann ist das Gehalt das Budget des Monats, den es bezahlt.</p>
    <select id="monthStart" aria-label="Budgetmonat beginnt am">${[1, ...Array.from({ length: 14 }, (_, i) => i + 15)].map(n => `<option value="${n}" ${(d.monthStart || 1) === n ? 'selected' : ''}>${n === 1 ? 'Kalendermonat (1. bis Monatsende)' : `ab dem ${n}. (zählt zum Folgemonat)`}</option>`).join('')}</select>
    <p class="foot" style="margin-top:8px">Gehalt zählt sogar bis zu 7 Tage früher zum Folgemonat, falls es wegen Wochenende, Feiertag oder Weihnachten vorgezogen wird.</p></div>
@@ -1200,28 +1217,39 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 let pendingConfirm = null;
 function ask(text, yes, label = 'Löschen') { pendingConfirm = yes; sheet(`<h3 style="margin:4px 4px 18px;font-size:19px;line-height:1.3">${esc(text)}</h3><div style="display:grid;gap:10px"><button class="btn danger" data-act="confirmyes">${esc(label)}</button><button class="btn ghost" data-act="close">Abbrechen</button></div>`); }
 
-function uncatGroups() {
+const explicitRule = (t, sign) => S.data.rules.some(r => r.match && C.merchantKey(t).includes(r.match) && (!r.sign || r.sign === sign));
+// sign -1: Ausgaben in „Sonstiges“, sign 1: unbekannte Eingänge („Sonstige Einnahmen“ ohne eigene Regel)
+function uncatGroups(sign = -1) {
   const g = {};
   for (const t of S.list) {
-    if (t.cat !== 'sonstiges' || t.manualCat || t.ignored || t.amount >= 0) continue;
+    if (t.manualCat || t.ignored) continue;
+    if (sign < 0 ? !(t.amount < 0 && t.cat === 'sonstiges') : !(t.amount > 0 && t.cat === 'einnahmen' && !explicitRule(t, 1))) continue;
     const k = C.merchantKey(t);
     const x = g[k] || (g[k] = { key: k, name: t.counterparty || k, n: 0, sum: 0, purpose: t.purpose || '' });
-    x.n++; x.sum -= t.amount;
+    x.n++; x.sum += Math.abs(t.amount);
   }
   return Object.values(g).sort((a, b) => b.n - a.n || b.sum - a.sum);
 }
 function sortCta() {
-  const gs = uncatGroups(); if (!gs.length) return '';
-  const n = gs.reduce((a, g) => a + g.n, 0), sum = gs.reduce((a, g) => a + g.sum, 0);
-  return `<button class="card sortcta press" data-act="sort"><span class="ti" aria-hidden="true">?</span><span><b>${gs.length} Händler ohne Kategorie</b><span class="foot" style="display:block">${n} Umsätze, ${eur0(sum)} in „Sonstiges“. Einmal zuordnen, gilt dann immer.</span></span>${chev(1)}</button>`;
+  const o = uncatGroups(-1), i = uncatGroups(1); if (!o.length && !i.length) return '';
+  const head = [i.length ? `${i.length} Eingänge prüfen` : '', o.length ? `${o.length} Händler ohne Kategorie` : ''].filter(Boolean).join(' · ');
+  return `<button class="card sortcta press" data-act="sort"><span class="ti" aria-hidden="true">?</span><span><b>${head}</b><span class="foot" style="display:block">Einmal zuordnen, gilt dann immer.${i.length ? ' Bei Eingängen entscheidest du, was als Einnahme zählt.' : ''}</span></span>${chev(1)}</button>`;
+}
+function catOpts(sign, selected = '') {
+  const o = c => `<option value="${esc(c.id)}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}${c.counts === false ? ' (zählt nicht)' : ''}</option>`;
+  const all = cats();
+  if (sign < 0) return all.filter(c => c.kind === 'out').map(o).join('') + `<optgroup label="Nicht zählen">${all.filter(c => c.kind === 'transfer').map(o).join('')}</optgroup>`;
+  return `<optgroup label="Zählt als Einnahme">${all.filter(c => c.kind === 'in').map(o).join('')}</optgroup><optgroup label="Verringert eine Ausgabe">${all.filter(c => c.kind === 'out').map(o).join('')}</optgroup><optgroup label="Nicht zählen">${all.filter(c => c.kind === 'transfer').map(o).join('')}</optgroup>`;
 }
 function sortSheet() {
-  const gs = uncatGroups().slice(0, 150);
-  if (!gs.length) { closeSheet(); toast('Alles eingeordnet.'); return; }
-  const opts = cats().filter(c => c.kind === 'out' && c.id !== 'sonstiges').map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
-  sheet(`<h3 style="font-size:20px">Händler einordnen</h3><p class="foot" id="sortinfo" style="margin:4px 4px 12px">${gs.length} Händler in „Sonstiges“, die häufigsten zuerst. Die Wahl gilt für alle bisherigen und künftigen Umsätze dieses Händlers.</p>
-   <div class="group" id="sortlist">${gs.map(g => `<div class="srow"><div><div class="cp">${esc(g.name)}</div><div class="foot">${g.n}× · ${eur(g.sum)}${g.purpose ? ' · ' + esc(g.purpose.slice(0, 36)) : ''}</div></div><select data-sortmk="${esc(g.key)}" data-name="${esc(g.name)}" aria-label="Kategorie für ${esc(g.name)}"><option value="">Wählen</option>${opts}</select></div>`).join('')}</div>
-   <div style="display:grid;gap:8px;margin-top:16px"><button class="btn ghost" data-act="copynames">Händlernamen kopieren</button><p class="foot" style="margin:0 4px">Kopiert nur die Namen, keine Beträge. Schick sie mir, dann baue ich passende Regeln fest in die App ein.</p></div>`);
+  const o = uncatGroups(-1).slice(0, 150), i = uncatGroups(1).slice(0, 80);
+  if (!o.length && !i.length) { closeSheet(); toast('Alles eingeordnet.'); return; }
+  const outOpts = '<option value="">Wählen</option>' + cats().filter(c => c.kind === 'out' && c.id !== 'sonstiges').map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  const row = (g, sign, opts) => `<div class="srow"><div><div class="cp">${esc(g.name)}</div><div class="foot">${g.n}× · ${sign > 0 ? '+' : ''}${eur(g.sum)}${g.purpose ? ' · ' + esc(g.purpose.slice(0, 36)) : ''}</div></div><select data-sortmk="${esc(g.key)}" data-sign="${sign}" data-name="${esc(g.name)}" aria-label="Zuordnung für ${esc(g.name)}">${opts}</select></div>`;
+  sheet(`<h3 style="font-size:20px">Einordnen</h3><p class="foot" id="sortinfo" style="margin:4px 4px 0">${i.length + o.length} offen, die häufigsten zuerst. Die Wahl gilt für alle bisherigen und künftigen Umsätze dieses Absenders bzw. Händlers.</p>
+   ${i.length ? `<div class="sec" style="margin-left:4px">Eingänge: Was zählt als Einnahme?</div><p class="foot" style="margin:0 4px 8px">Geld von anderen für gemeinsame Kosten am besten der passenden Ausgabe zuordnen, z. B. „Miete & Wohnen“. Dann sinkt diese Ausgabe, statt dass es als Einnahme zählt.</p><div class="group">${i.map(g => row(g, 1, '<option value="">Wählen</option>' + catOpts(1))).join('')}</div>` : ''}
+   ${o.length ? `<div class="sec" style="margin-left:4px">Ausgaben in „Sonstiges“</div><div class="group">${o.map(g => row(g, -1, outOpts)).join('')}</div>` : ''}
+   <div style="display:grid;gap:8px;margin-top:16px"><button class="btn ghost" data-act="copynames">Namen kopieren</button><p class="foot" style="margin:0 4px">Kopiert nur die Namen, keine Beträge. Schick sie mir, dann baue ich passende Regeln fest in die App ein.</p></div>`);
 }
 
 function txSheet(id) {
@@ -1229,7 +1257,7 @@ function txSheet(id) {
   const mk = C.merchantKey(t);
   sheet(`<div class="sheethead"><div class="grow"><h3 style="font-size:20px;line-height:1.25">${esc(t.counterparty || 'Ohne Namen')}</h3><div class="foot">${esc(longDay(t.date))} · ${esc(accName(t.accountId))}</div></div><div class="amt">${signed(t.amount)}</div></div>
    ${t.purpose || t.type || t.iban || t.creditorId ? `<dl class="kv">${t.purpose ? `<dt>Zweck</dt><dd>${esc(t.purpose)}</dd>` : ''}${t.type ? `<dt>Art</dt><dd>${esc(t.type)}</dd>` : ''}${t.iban ? `<dt>IBAN</dt><dd>${esc(t.iban)}</dd>` : ''}${t.creditorId ? `<dt>Gläubiger-ID</dt><dd>${esc(t.creditorId)}</dd>` : ''}${t.mandate ? `<dt>Mandat</dt><dd>${esc(t.mandate)}</dd>` : ''}</dl>` : ''}
-   <div class="field"><label for="tcat">Kategorie</label><select id="tcat">${cats().map(c => `<option value="${esc(c.id)}" ${t.cat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+   <div class="field"><label for="tcat">Kategorie</label><select id="tcat">${catOpts(t.amount > 0 ? 1 : -1, t.cat)}</select>${t.amount > 0 ? '<span class="foot" style="margin:2px 4px 0">Eingang einer Ausgabe zuordnen (z. B. Anteil an Miete oder Einkauf) = verringert diese Ausgabe statt als Einnahme zu zählen.</span>' : ''}</div>
    <div class="group" style="margin:14px 0"><label class="check"><input type="checkbox" id="trule"><span>Immer so einordnen für <b>${esc(mk)}</b></span></label><label class="check"><input type="checkbox" id="tign" ${t.ignored ? 'checked' : ''}><span>Aus Auswertungen ausschließen</span></label></div>
    <div class="field"><label for="tnote">Notiz</label><textarea id="tnote" rows="2">${esc(t.note || '')}</textarea></div>
    <div style="display:grid;gap:10px;margin-top:16px"><button class="btn" data-act="txsave" data-id="${esc(id)}">Sichern</button>${t.manualCat ? `<button class="btn ghost" data-act="txauto" data-id="${esc(id)}">Wieder automatisch einordnen</button>` : ''}</div>`);
@@ -1332,7 +1360,7 @@ document.addEventListener('click', async e => {
   else if (a === 'more') { S.limit += 150; const y = scrollY; render(); scrollTo(0, y); }
   else if (a === 'tx') txSheet(el.dataset.id);
   else if (a === 'sort') sortSheet();
-  else if (a === 'copynames') { const names = uncatGroups().map(g => g.name).join('\n'); try { await navigator.clipboard.writeText(names); toast('Händlernamen kopiert.'); } catch (err) { toast('Kopieren blockiert. Bitte Namen aus der Liste abschreiben.'); } }
+  else if (a === 'copynames') { const names = uncatGroups(1).concat(uncatGroups(-1)).map(g => g.name).join('\n'); try { await navigator.clipboard.writeText(names); toast('Händlernamen kopiert.'); } catch (err) { toast('Kopieren blockiert. Bitte Namen aus der Liste abschreiben.'); } }
   else if (a === 'close') closeSheet();
   else if (a === 'confirmyes') { const f = pendingConfirm; pendingConfirm = null; closeSheet(); if (f) f(); }
   else if (a === 'txsave' || a === 'txauto') {
@@ -1395,14 +1423,16 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'facc' || t.id === 'fcat' || t.id === 'fmonth') { S.f[t.id.slice(1)] = t.value; S.limit = 150; render(); }
   else if (t.id === 'monthStart') { S.data.monthStart = +t.value; S.month = null; recompute(); save(); render(true); toast(+t.value > 1 ? `Monat beginnt jetzt am ${t.value}.` : 'Kalendermonat aktiv.'); }
+  else if (t.dataset.incount) { (S.data.incomeCounts || (S.data.incomeCounts = {}))[t.dataset.incount] = t.checked; recompute(); save(); render(true); toast(t.checked ? 'Zählt als Einnahme.' : 'Zählt nicht mehr als Einnahme.'); }
+  else if (t.id === 'refundMode') { S.data.refundMode = t.value; recompute(); save(); render(true); }
   else if (t.dataset.sortmk && t.value) {
-    const mk = t.dataset.sortmk, c = t.value;
-    S.data.rules = S.data.rules.filter(r => r.match !== mk); S.data.rules.unshift({ match: mk, cat: c });
+    const mk = t.dataset.sortmk, c = t.value, sign = +t.dataset.sign || 0;
+    S.data.rules = S.data.rules.filter(r => !(r.match === mk && (r.sign || 0) === sign)); S.data.rules.unshift({ match: mk, cat: c, sign });
     recompute(); save(); render(true);
     const row = t.closest('.srow'); row.style.transition = 'opacity .25s, transform .25s'; row.style.opacity = '0'; row.style.transform = 'translateX(24px)';
-    setTimeout(() => { row.remove(); if (!$('#sortlist') || !$('#sortlist').children.length) { closeSheet(); toast('Alles eingeordnet.'); } }, 260);
-    const left = uncatGroups().length; const info = $('#sortinfo'); if (info) info.textContent = `Noch ${left} Händler in „Sonstiges“. Die Wahl gilt für alle bisherigen und künftigen Umsätze dieses Händlers.`;
-    toast(`${t.dataset.name} → ${cat(c).name}`);
+    setTimeout(() => { row.remove(); if (!document.querySelector('#sheet .srow')) { closeSheet(); toast('Alles eingeordnet.'); } }, 260);
+    const left = uncatGroups(-1).length + uncatGroups(1).length; const info = $('#sortinfo'); if (info) info.textContent = `Noch ${left} offen. Die Wahl gilt für alle bisherigen und künftigen Umsätze dieses Absenders bzw. Händlers.`;
+    const k = cat(c); toast(`${t.dataset.name} → ${k.name}${sign > 0 && k.kind === 'out' ? ' (verringert Ausgabe)' : ''}`);
   }
   else if (t.dataset.bud) { const v = C.parseAmount(t.value); if (!t.value.trim() || isNaN(v) || v <= 0) delete S.data.budgets[t.dataset.bud]; else S.data.budgets[t.dataset.bud] = Math.round(v * 100) / 100; const y = scrollY; recompute(); save(); render(); scrollTo(0, y); }
   else if (t.dataset.accname) { const a = S.data.accounts[t.dataset.accname]; if (a) { a.label = t.value.trim(); save(); recompute(); } }
