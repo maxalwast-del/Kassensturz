@@ -1,0 +1,21 @@
+Umsatzanzeige;Datei erstellt am: 16.12.2026 17:42
+;Letztes Update: aktuell
+
+IBAN;DE12 5001 0517 1234 5678 90
+Kontoname;Girokonto
+Bank;ING
+Kunde;Max Muster
+Zeitraum;01.11.2026 - 16.12.2026
+Saldo;1.234,56;EUR
+
+Sortierung;Datum absteigend
+
+In der CSV-Datei finden Sie alle bereits gebuchten Umsätze. Die vorgemerkten Umsätze werden nicht aufgenommen, auch wenn sie in Ihrem Internetbanking angezeigt werden.
+
+Buchung;Wertstellungsdatum;Auftraggeber/Empfänger;Buchungstext;Verwendungszweck;Saldo;Währung;Betrag;Währung
+15.12.2026;15.12.2026;REWE Markt GmbH;Lastschrift;REWE SAGT DANKE 12345;1.234,56;EUR;-45,67;EUR
+14.12.2026;14.12.2026;PayPal Europe S.a.r.l. et Cie S.C.A;Lastschrift;1043456 PP.1234.PP . Netflix International B.V., Ihr Einkauf bei Netflix International B.V.;1.280,23;EUR;-15,99;EUR
+01.12.2026;01.12.2026;Hausverwaltung Müller;Dauerauftrag / Terminueberweisung;Miete Dezember;1.296,22;EUR;-920,00;EUR
+28.11.2026;28.11.2026;Muster Consulting GmbH;Gehalt/Rente;Lohn/Gehalt 11/2026;2.216,22;EUR;2.840,00;EUR
+27.11.2026;27.11.2026;Max Muster;Ueberweisung;Uebertrag DKB;-623,78;EUR;-500,00;EUR
+30.11.2026;30.11.2026;;Entgelt;Kontoführungsentgelt;0,00;EUR;-4,90;EUR

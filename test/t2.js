@@ -1,0 +1,12 @@
+const C=require('../src/core.js');
+const d=C.demoData('2026-12-16');let all=[];
+d.forEach((x,i)=>{C.assignIds('a'+i,x.txs);all=all.concat(x.txs)});
+const own=new Set(d.map(x=>x.acc.iban));
+all.forEach(t=>t.cat=C.autoCategory(t,{ownIbans:own,holders:['MAX MUSTER']}));
+const cnt={};all.forEach(t=>cnt[t.cat]=(cnt[t.cat]||0)+1);console.log(all.length,cnt);
+const rec=C.detectRecurring(all,C.CATEGORIES);
+rec.forEach(r=>console.log(r.active?'A':'-',r.merchant.padEnd(24),r.periodLabel.padEnd(10),r.lastAmount,r.monthly,r.cat,r.priceChange?JSON.stringify(r.priceChange):'',r.nextDate));
+const tips=C.buildTips({txs:all,cats:C.CATEGORIES,budgets:{lebensmittel:200,restaurant:60},recurring:rec,today:'2026-12-16'});
+tips.forEach(t=>console.log('['+t.level+']',t.title,'::',t.text));
+console.log(C.monthStats(all,'2026-11',C.CATEGORIES));
+console.log(C.completeMonths(all).slice(-3));
