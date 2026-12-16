@@ -160,6 +160,14 @@ main{max-width:860px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 56px)
 .grab::before{content:"";position:absolute;left:50%;top:7px;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:#c7c7cc}
 .sheet input,.sheet select,.sheet textarea{background-color:#fff}
 .field{display:grid;gap:6px;margin:12px 0}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) 138px;gap:10px;align-items:center;padding:10px 16px;position:relative;background:var(--card)}
+.srow+.srow::before{content:"";position:absolute;left:16px;right:0;top:0;height:.5px;background:var(--sep)}
+.srow .cp{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srow .foot{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srow select{background-color:var(--fill);font-size:15px;padding:8px 26px 8px 10px}
+.sortcta{display:grid;grid-template-columns:30px minmax(0,1fr) 22px;gap:12px;align-items:center;width:100%;border:0;text-align:left;margin:12px 0 0;color:inherit}
+.sortcta .ti{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--tintSoft);color:var(--tintText);font-family:var(--round)}
+.sortcta svg{width:20px;height:20px;fill:none;stroke:var(--mute);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .field label{font-size:13px;color:var(--mute);margin-left:4px}
 .check{display:flex;gap:12px;align-items:center;padding:12px 16px;position:relative;background:var(--card)}
 .check+.check::before{content:"";position:absolute;left:16px;right:0;top:0;height:.5px;background:var(--sep)}

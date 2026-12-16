@@ -1,0 +1,3 @@
+const C=require('../src/core.js');
+const cases=[['AIRBNB * HMX3ZQ','VISA Debit 1234'],['Pizzeria Da Mario','Kartenzahlung'],['Bäcker Görtz','girocard'],['TEDi GmbH','Kartenzahlung'],['Blume 2000','Kartenzahlung'],['Blumen Schmitt','SumUp'],['SumUp *Cafe Rost','Kartenzahlung'],['DEPOT GmbH','Kartenzahlung'],['NETFLIX.COM','Abo'],['Trade Republic','Sparplan ETF'],['Eiscafe Venezia',''],['Fressnapf Mannheim',''],['Engelhorn Sports',''],['VISA BOOKING.COM HOTEL','x'],['Rossmann',''],['Kiosk am Ring','']];
+for(const [cp,p] of cases){const t={counterparty:cp,purpose:p,type:'',amount:-12};console.log(cp.padEnd(26),'->',C.autoCategory(t,{}).padEnd(12),'key:',C.merchantKey(t))}

@@ -139,6 +139,7 @@ function vOverview() {
    <div class="kpis"><div><span><span class="dot" style="background:var(--in)"></span>Einnahmen</span><b class="num">${eur0(st.income)}</b></div><div><span><span class="dot" style="background:#c7c7cc"></span>Ausgaben</span><b class="num">${eur0(st.expense)}</b></div><div><span>Sparquote</span><b class="num">${rate == null ? '–' : rate + ' %'}</b></div></div>
   </section>
   <p class="foot" style="margin:6px 16px 0">Karte seitlich wischen wechselt den Monat. Umbuchungen zwischen eigenen Konten zählen nicht mit, „Sparen & Investieren“ zählt zur Sparquote.</p>
+  ${sortCta()}
 
   <h2>Wofür das Geld ging</h2>
   ${byCat.length ? `<div class="group bars">${byCat.map(([c, v]) => { const b = S.data.budgets[c], k = cat(c); return `<button class="bar" data-act="filtercat" data-c="${esc(c)}">${ic(k)}<span>${esc(k.name)}</span><span class="num rnd" style="font-weight:600">${eur(v)}${b ? ` <span class="foot">/ ${eur0(b)}</span>` : ''}</span><span class="track"><span class="fill" style="width:${(v / max * 100).toFixed(1)}%;background:${b && v > b ? 'var(--red)' : k.color}"></span>${b ? `<span class="mark" style="left:${(b / max * 100).toFixed(1)}%"></span>` : ''}</span></button>`; }).join('')}</div>` : '<p class="mute">Keine Ausgaben in diesem Monat.</p>'}
@@ -238,7 +239,7 @@ function vSettings() {
   const framed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
   return `<h1>Einstellungen</h1>
   ${framed ? `<div class="tip warn"><span class="ti" aria-hidden="true">!</span><div><h3>Vorschau-Modus</h3><p>Die App läuft gerade eingebettet. Hier kann der Browser gespeicherte Daten verwerfen. Für den Alltag die App selbst hosten und zum Home-Bildschirm hinzufügen (Anleitung unten), und regelmäßig ein Backup machen.</p></div></div>` : ''}
-  <div class="set"><h3>Import</h3><p class="small mute">CSV-Exporte von ING und DKB (neues und altes Format) werden automatisch erkannt. Andere Banken gehen per Spaltenzuordnung.</p><div class="row" style="flex-wrap:wrap"><button class="btn" data-act="import">CSV importieren</button>${d.demo ? '<button class="btn ghost" data-act="cleardemo">Demo-Daten entfernen</button>' : (accs.length ? '' : '<button class="btn ghost" data-act="demo">Demo-Daten laden</button>')}</div></div>
+  <div class="set"><h3>Import</h3><p class="small mute">CSV-Exporte von ING und DKB (neues und altes Format) werden automatisch erkannt. Andere Banken gehen per Spaltenzuordnung.</p><div class="row" style="flex-wrap:wrap"><button class="btn" data-act="import">CSV importieren</button>${uncatGroups().length ? '<button class="btn ghost" data-act="sort">Händler einordnen</button>' : ''}${d.demo ? '<button class="btn ghost" data-act="cleardemo">Demo-Daten entfernen</button>' : (accs.length ? '' : '<button class="btn ghost" data-act="demo">Demo-Daten laden</button>')}</div></div>
   <div class="set"><h3>Konten</h3>${accs.map(a => `<div class="row" style="margin:10px 0"><div class="grow"><input data-accname="${esc(a.id)}" value="${esc(a.label || ((a.bank || '') + ' ' + (a.accountName || '')).trim())}" aria-label="Kontoname"><div class="small mute">${esc(a.bank || '')} ${a.iban ? '· ' + esc(a.iban.slice(0, 4) + ' … ' + a.iban.slice(-4)) : ''} · ${S.list.filter(t => t.accountId === a.id).length} Umsätze</div></div><button class="btn danger sm" data-act="delacc" data-id="${esc(a.id)}">Löschen</button></div>`).join('') || '<p class="mute small">Noch keine Konten.</p>'}</div>
   <div class="set"><h3>Eigene Kategorie-Regeln</h3><p class="small mute">Entstehen, wenn du bei einem Umsatz „Immer so einordnen“ wählst. Sie gehen vor die eingebauten Regeln.</p>${d.rules.map((r, i) => `<div class="row" style="padding:6px 0"><span class="grow"><b>${esc(r.match)}</b> → ${esc(cat(r.cat).name)}</span><button class="link small" data-act="delrule" data-i="${i}">Entfernen</button></div>`).join('') || '<p class="small mute">Noch keine.</p>'}</div>
   <div class="set"><h3>Eigene Kategorie anlegen</h3><div class="row"><input id="newcat" placeholder="z. B. Haustier" aria-label="Name der neuen Kategorie"><select id="newcatkind" style="width:auto" aria-label="Art"><option value="out">Ausgabe</option><option value="in">Einnahme</option></select><button class="btn sm" data-act="addcat">Anlegen</button></div>${(d.customCats || []).map(c => `<div class="row small" style="padding:6px 0"><span class="grow">${esc(c.name)}</span><button class="link small" data-act="delcat" data-id="${esc(c.id)}">Entfernen</button></div>`).join('')}</div>
@@ -388,6 +389,30 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 let pendingConfirm = null;
 function ask(text, yes, label = 'Löschen') { pendingConfirm = yes; sheet(`<h3 style="margin:4px 4px 18px;font-size:19px;line-height:1.3">${esc(text)}</h3><div style="display:grid;gap:10px"><button class="btn danger" data-act="confirmyes">${esc(label)}</button><button class="btn ghost" data-act="close">Abbrechen</button></div>`); }
 
+function uncatGroups() {
+  const g = {};
+  for (const t of S.list) {
+    if (t.cat !== 'sonstiges' || t.manualCat || t.ignored || t.amount >= 0) continue;
+    const k = C.merchantKey(t);
+    const x = g[k] || (g[k] = { key: k, name: t.counterparty || k, n: 0, sum: 0, purpose: t.purpose || '' });
+    x.n++; x.sum -= t.amount;
+  }
+  return Object.values(g).sort((a, b) => b.n - a.n || b.sum - a.sum);
+}
+function sortCta() {
+  const gs = uncatGroups(); if (!gs.length) return '';
+  const n = gs.reduce((a, g) => a + g.n, 0), sum = gs.reduce((a, g) => a + g.sum, 0);
+  return `<button class="card sortcta press" data-act="sort"><span class="ti" aria-hidden="true">?</span><span><b>${gs.length} Händler ohne Kategorie</b><span class="foot" style="display:block">${n} Umsätze, ${eur0(sum)} in „Sonstiges“. Einmal zuordnen, gilt dann immer.</span></span>${chev(1)}</button>`;
+}
+function sortSheet() {
+  const gs = uncatGroups().slice(0, 150);
+  if (!gs.length) { closeSheet(); toast('Alles eingeordnet.'); return; }
+  const opts = cats().filter(c => c.kind === 'out' && c.id !== 'sonstiges').map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  sheet(`<h3 style="font-size:20px">Händler einordnen</h3><p class="foot" id="sortinfo" style="margin:4px 4px 12px">${gs.length} Händler in „Sonstiges“, die häufigsten zuerst. Die Wahl gilt für alle bisherigen und künftigen Umsätze dieses Händlers.</p>
+   <div class="group" id="sortlist">${gs.map(g => `<div class="srow"><div><div class="cp">${esc(g.name)}</div><div class="foot">${g.n}× · ${eur(g.sum)}${g.purpose ? ' · ' + esc(g.purpose.slice(0, 36)) : ''}</div></div><select data-sortmk="${esc(g.key)}" data-name="${esc(g.name)}" aria-label="Kategorie für ${esc(g.name)}"><option value="">Wählen</option>${opts}</select></div>`).join('')}</div>
+   <div style="display:grid;gap:8px;margin-top:16px"><button class="btn ghost" data-act="copynames">Händlernamen kopieren</button><p class="foot" style="margin:0 4px">Kopiert nur die Namen, keine Beträge. Schick sie mir, dann baue ich passende Regeln fest in die App ein.</p></div>`);
+}
+
 function txSheet(id) {
   const t = S.data.tx[id]; if (!t) return;
   const mk = C.merchantKey(t);
@@ -495,6 +520,8 @@ document.addEventListener('click', async e => {
   else if (a === 'clearf') { S.f = { q: '', acc: '', cat: '', month: '' }; render(); }
   else if (a === 'more') { S.limit += 150; const y = scrollY; render(); scrollTo(0, y); }
   else if (a === 'tx') txSheet(el.dataset.id);
+  else if (a === 'sort') sortSheet();
+  else if (a === 'copynames') { const names = uncatGroups().map(g => g.name).join('\n'); try { await navigator.clipboard.writeText(names); toast('Händlernamen kopiert.'); } catch (err) { toast('Kopieren blockiert. Bitte Namen aus der Liste abschreiben.'); } }
   else if (a === 'close') closeSheet();
   else if (a === 'confirmyes') { const f = pendingConfirm; pendingConfirm = null; closeSheet(); if (f) f(); }
   else if (a === 'txsave' || a === 'txauto') {
@@ -556,6 +583,15 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'facc' || t.id === 'fcat' || t.id === 'fmonth') { S.f[t.id.slice(1)] = t.value; S.limit = 150; render(); }
+  else if (t.dataset.sortmk && t.value) {
+    const mk = t.dataset.sortmk, c = t.value;
+    S.data.rules = S.data.rules.filter(r => r.match !== mk); S.data.rules.unshift({ match: mk, cat: c });
+    recompute(); save(); render(true);
+    const row = t.closest('.srow'); row.style.transition = 'opacity .25s, transform .25s'; row.style.opacity = '0'; row.style.transform = 'translateX(24px)';
+    setTimeout(() => { row.remove(); if (!$('#sortlist') || !$('#sortlist').children.length) { closeSheet(); toast('Alles eingeordnet.'); } }, 260);
+    const left = uncatGroups().length; const info = $('#sortinfo'); if (info) info.textContent = `Noch ${left} Händler in „Sonstiges“. Die Wahl gilt für alle bisherigen und künftigen Umsätze dieses Händlers.`;
+    toast(`${t.dataset.name} → ${cat(c).name}`);
+  }
   else if (t.dataset.bud) { const v = C.parseAmount(t.value); if (!t.value.trim() || isNaN(v) || v <= 0) delete S.data.budgets[t.dataset.bud]; else S.data.budgets[t.dataset.bud] = Math.round(v * 100) / 100; const y = scrollY; recompute(); save(); render(); scrollTo(0, y); }
   else if (t.dataset.accname) { const a = S.data.accounts[t.dataset.accname]; if (a) { a.label = t.value.trim(); save(); recompute(); } }
   else if (t.id === 'fileCsv' && t.files.length) { handleFiles([...t.files]); t.value = ''; }
